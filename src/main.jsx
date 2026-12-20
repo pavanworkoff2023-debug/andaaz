@@ -1,0 +1,224 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  ArrowLeft, ArrowRight, Camera, Check, ChefHat, CircleCheck,
+  Clock3, Download, Flame, Languages, MessageCircle, Pause, Play, Plus,
+  RotateCcw, Sparkles, UploadCloud, Video, WandSparkles, X
+} from 'lucide-react';
+import { jsPDF } from 'jspdf';
+import './styles.css';
+
+const recipe = {
+  title: 'Maa’s Paneer Butter Masala',
+  subtitle: 'Extracted from your 4:32 family video',
+  time: '35 min', servings: 4, difficulty: 'Medium',
+  ingredients: [
+    { name: 'Paneer', spoken: '“One full packet”', measure: '250 g', ratio: '1 part' },
+    { name: 'Tomatoes', spoken: '“Four medium tomatoes”', measure: '4 medium / 320 g', ratio: '1.3 parts per 1 part paneer' },
+    { name: 'Onion', spoken: '“One large onion”', measure: '1 large / 150 g', ratio: '½ part per 1 part paneer' },
+    { name: 'Butter', spoken: '“A generous spoon, three times”', measure: '3 tbsp / 42 g', ratio: '1 tbsp per 85 g paneer', estimated: true },
+    { name: 'Fresh cream', spoken: '“A little cream at the end”', measure: '3 tbsp / 45 ml', ratio: '1 tbsp per 85 g paneer', estimated: true },
+    { name: 'Ginger-garlic paste', spoken: '“One spoon”', measure: '1 tbsp / 15 g', ratio: '1 tbsp per 250 g paneer' },
+    { name: 'Kashmiri chilli', spoken: '“One small spoon”', measure: '1 tsp / 3 g', ratio: '1 tsp per 250 g paneer' },
+    { name: 'Garam masala', spoken: '“Just a pinch”', measure: '½ tsp / 1.5 g', ratio: '½ tsp per 250 g paneer', estimated: true }
+  ],
+  steps: [
+    { title: 'Build the base', time: '8 min', text: 'Heat 1 tbsp butter. Add sliced onion and cook until the edges turn light golden.', cue: 'Look for translucent onions with pale-gold edges—not brown.' },
+    { title: 'Cook the masala', time: '10 min', text: 'Add ginger-garlic paste, tomatoes, chilli and salt. Cook until the tomatoes collapse.', cue: 'The masala is ready when butter begins to separate at the sides.' },
+    { title: 'Blend it smooth', time: '5 min', text: 'Cool briefly, blend the mixture until silky, then strain it back into the pan.', cue: 'The sauce should coat the back of a spoon without visible pieces.' },
+    { title: 'Finish the gravy', time: '8 min', text: 'Add paneer, cream, remaining butter and garam masala. Simmer gently.', cue: 'Keep the flame low after adding cream so the gravy stays smooth.' }
+  ]
+};
+
+function App() {
+  const [screen, setScreen] = useState('home');
+  const [opening, setOpening] = useState(true);
+  const [transitioning, setTransitioning] = useState(false);
+  const [file, setFile] = useState(null);
+  const [language, setLanguage] = useState('Hindi + English');
+  const [progress, setProgress] = useState(0);
+  const [activeStep, setActiveStep] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [checked, setChecked] = useState([]);
+
+  useEffect(() => {
+    const welcome = setTimeout(() => setOpening(false), 1800);
+    return () => clearTimeout(welcome);
+  }, []);
+
+  const navigate = nextScreen => {
+    if (nextScreen === screen || transitioning) return;
+    setTransitioning(true);
+    setTimeout(() => setScreen(nextScreen), 620);
+    setTimeout(() => setTransitioning(false), 1050);
+  };
+
+  useEffect(() => {
+    if (screen !== 'processing') return;
+    setProgress(0);
+    const timer = setInterval(() => setProgress(p => {
+      if (p >= 100) { clearInterval(timer); setTimeout(() => navigate('recipe'), 350); return 100; }
+      return p + 2;
+    }), 65);
+    return () => clearInterval(timer);
+  }, [screen]);
+
+  const status = useMemo(() => progress < 28 ? 'Listening to every word…' : progress < 56 ? 'Watching hands and ingredients…' : progress < 82 ? 'Matching gestures with instructions…' : 'Writing your recipe…', [progress]);
+
+  const startUpload = () => file && navigate('processing');
+
+  return <div className="app-shell">
+    {opening && <LoadingScene opening />}
+    {transitioning && <LoadingScene />}
+    <header className="nav">
+      <button className="brand" onClick={() => navigate('home')}><span className="brand-mark">A</span><span>Andaaz</span></button>
+      <div className="nav-right"><span className="saved"><Sparkles size={15}/> Family recipes, preserved</span><button className="avatar">P</button></div>
+    </header>
+
+    <main>
+      {screen === 'home' && <Home onStart={() => navigate('upload')} />}
+      {screen === 'upload' && <Upload file={file} setFile={setFile} language={language} setLanguage={setLanguage} onBack={() => navigate('home')} onStart={startUpload} />}
+      {screen === 'processing' && <Processing progress={progress} status={status} />}
+      {screen === 'recipe' && <Recipe checked={checked} setChecked={setChecked} onCook={() => navigate('cook')} onBack={() => navigate('upload')} />}
+      {screen === 'cook' && <Cook activeStep={activeStep} setActiveStep={setActiveStep} playing={playing} setPlaying={setPlaying} onExit={() => navigate('recipe')} onCompare={() => navigate('compare')} />}
+      {screen === 'compare' && <Compare onAgain={() => navigate('cook')} onHome={() => navigate('home')} />}
+    </main>
+  </div>;
+}
+
+const loadingDishes = [
+  { icon: '🍛', name: 'Dal tadka' }, { icon: '🥘', name: 'Paneer masala' },
+  { icon: '🍚', name: 'Family biryani' }, { icon: '🥣', name: 'Sambar' },
+  { icon: '🫓', name: 'Ghar ki roti' }
+];
+
+function LoadingScene({ opening = false }) {
+  const [dish, setDish] = useState(0);
+  useEffect(() => {
+    const carousel = setInterval(() => setDish(value => (value + 1) % loadingDishes.length), 260);
+    return () => clearInterval(carousel);
+  }, []);
+  return <div className={`food-loader ${opening ? 'opening-loader' : 'page-loader'}`}>
+    {opening && <div className="loader-brand"><span className="brand-mark">A</span><strong>Andaaz</strong><small>Every family recipe has a story.</small></div>}
+    <div className="dish-carousel" aria-label="Preparing your experience">
+      {loadingDishes.map((item, index) => <div key={item.name} className={`dish-slide ${index === dish ? 'active' : ''}`}><span>{item.icon}</span><strong>{item.name}</strong></div>)}
+      <span className="orbit-cup cup-one">☕</span><span className="orbit-cup cup-two">🥄</span><span className="orbit-cup cup-three">☕</span>
+    </div>
+    <div className="loader-message">{opening ? 'Serving memories…' : 'Adding a little andaaz…'}</div>
+    <div className="loading-track"><i /></div>
+  </div>;
+}
+
+function Home({ onStart }) {
+  return <>
+    <section className="hero">
+      <div className="hero-copy">
+        <span className="eyebrow"><WandSparkles size={16}/> Recipes live in people, not measurements.</span>
+        <h1>Turn their <em>andaaz</em><br/>into a recipe forever.</h1>
+        <p>Upload a family cooking video. Andaaz understands the words, gestures and visual cues—and turns them into a recipe anyone can recreate.</p>
+        <div className="hero-actions"><button className="primary large" onClick={onStart}>Preserve a recipe <ArrowRight size={18}/></button><button className="text-btn"><Play size={16} fill="currentColor"/> See how it works</button></div>
+        <div className="trust"><span><Check size={14}/> Any Indian language</span><span><Check size={14}/> No measurements needed</span><span><Check size={14}/> Ready in minutes</span></div>
+      </div>
+      <div className="hero-visual">
+        <div className="video-card">
+          <div className="kitchen-art"><span className="steam">∿</span><span className="pot">◡</span><div className="play-circle"><Play fill="currentColor"/></div></div>
+          <div className="video-caption"><span className="live-dot"/> “Bas itna sa… you’ll know by the colour.”</div>
+        </div>
+        <div className="magic-arrow">✦</div>
+        <div className="recipe-card-mini"><span className="tag">RECIPE CREATED</span><h3>Maa’s Paneer<br/>Butter Masala</h3><div className="mini-stats"><span>35 min</span><span>4 servings</span></div><div className="mini-lines"><i/><i/><i/><i/></div><span className="cue">Visual cue captured ✓</span></div>
+      </div>
+    </section>
+    <section className="how"><span className="section-kicker">HOW ANDAAZ WORKS</span><h2>From memory to method—in three steps.</h2><div className="steps-grid">
+      <Feature n="01" icon={<Video/>} title="Share the moment" text="Upload a cooking video in the language your family naturally speaks."/>
+      <Feature n="02" icon={<Sparkles/>} title="We understand the andaaz" text="AI reads speech, gestures, timing and visual changes together."/>
+      <Feature n="03" icon={<ChefHat/>} title="Cook it again" text="Get a clear recipe with visual checkpoints and guided cook-along."/>
+    </div></section>
+  </>;
+}
+
+function Feature({n, icon, title, text}) { return <article className="feature"><span className="feature-n">{n}</span><div className="feature-icon">{icon}</div><h3>{title}</h3><p>{text}</p></article>; }
+
+function Upload({file, setFile, language, setLanguage, onBack, onStart}) {
+  return <section className="page narrow"><button className="back" onClick={onBack}><ArrowLeft size={17}/> Back</button><div className="page-head"><span className="eyebrow"><UploadCloud size={16}/> PRESERVE A RECIPE</span><h1>Share a cooking memory.</h1><p>Choose a clear video where the cook and their hands are visible. Natural conversation is perfect.</p></div>
+    <label className={`dropzone ${file ? 'has-file' : ''}`}>
+      <input type="file" accept="video/*" onChange={e => setFile(e.target.files?.[0] || null)}/>
+      {file ? <><CircleCheck size={38}/><strong>{file.name}</strong><span>{(file.size/1024/1024).toFixed(1)} MB · Ready to understand</span><button className="remove" onClick={e => {e.preventDefault();setFile(null)}}><X size={15}/> Remove</button></> : <><div className="upload-icon"><UploadCloud/></div><strong>Drop your cooking video here</strong><span>or click to browse · MP4, MOV or WebM · up to 500 MB</span></>}
+    </label>
+    <div className="field"><label><Languages size={17}/> What language is spoken?</label><select value={language} onChange={e => setLanguage(e.target.value)}><option>Hindi + English</option><option>Hindi</option><option>English</option><option>Telugu</option><option>Tamil</option><option>Bengali</option><option>Marathi</option><option>Punjabi</option></select></div>
+    <div className="privacy"><span>♡</span><p><strong>Your family memory stays yours.</strong><br/>The video is used only to create this recipe.</p></div>
+    <button className="primary full" disabled={!file} onClick={onStart}>Understand this recipe <Sparkles size={18}/></button>
+  </section>;
+}
+
+function Processing({progress, status}) { return <section className="processing"><div className="processing-orbit"><div className="orbit one"/><div className="orbit two"/><ChefHat size={44}/></div><span className="eyebrow">AND Team is watching closely</span><h1>{status}</h1><p>We’re bringing together the cook’s words, gestures and visual cues.</p><div className="progress"><i style={{width:`${progress}%`}}/></div><strong>{progress}%</strong><div className="processing-stages"><span className={progress > 15 ? 'done':''}><Check/> Speech</span><span className={progress > 42 ? 'done':''}><Check/> Ingredients</span><span className={progress > 70 ? 'done':''}><Check/> Visual cues</span><span className={progress === 100 ? 'done':''}><Check/> Recipe</span></div><small>Please keep this page open. Usually takes under two minutes.</small></section>; }
+
+function Recipe({checked, setChecked, onCook, onBack}) {
+  const toggle = i => setChecked(c => c.includes(i) ? c.filter(x => x !== i) : [...c, i]);
+  return <section className="page recipe-page"><button className="back" onClick={onBack}><ArrowLeft size={17}/> New video</button><div className="recipe-title"><div><span className="eyebrow"><CircleCheck size={16}/> RECIPE PRESERVED</span><h1>{recipe.title}</h1><p>{recipe.subtitle}</p></div><button className="primary" onClick={onCook}>Start cooking <ChefHat size={18}/></button></div>
+    <div className="recipe-meta"><span><Clock3/> {recipe.time}</span><span><ChefHat/> {recipe.servings} servings</span><span><Flame/> {recipe.difficulty}</span><span><Languages/> Hindi + English</span></div>
+    <div className="recipe-layout"><aside className="ingredients"><h2>What you’ll need</h2><p>Tap as you gather each ingredient. ✦ means visually estimated.</p>{recipe.ingredients.map((item,i) => <button key={item.name} onClick={() => toggle(i)} className={checked.includes(i)?'checked':''}><span className="check-box">{checked.includes(i)&&<Check/>}</span><span className="ingredient-copy"><strong>{item.name}{item.estimated ? ' ✦' : ''}</strong><small>{item.spoken}</small><small>Ratio: {item.ratio}</small></span><em>{item.measure}</em></button>)}</aside>
+      <div className="method"><h2>The method</h2><p>Built from what was said—and what was shown.</p>{recipe.steps.map((s,i)=><article className="method-step" key={s.title}><div className="step-no">{i+1}</div><div><div className="step-top"><h3>{s.title}</h3><span><Clock3/> {s.time}</span></div><p>{s.text}</p><div className="visual-cue"><Camera size={17}/><span><strong>Watch for this</strong>{s.cue}</span></div></div></article>)}</div>
+    </div><div className="bottom-cta"><div><strong>Ready to recreate the memory?</strong><span>Cook one step at a time with visual checkpoints.</span></div><button className="primary" onClick={onCook}>Enter cook-along mode <ArrowRight/></button></div>
+  </section>;
+}
+
+function Cook({activeStep,setActiveStep,playing,setPlaying,onExit,onCompare}) {
+  const step=recipe.steps[activeStep];
+  return <section className="cook"><div className="cook-top"><button className="back" onClick={onExit}><ArrowLeft/> Exit cook-along</button><span>Step {activeStep+1} of {recipe.steps.length}</span></div><div className="cook-progress">{recipe.steps.map((_,i)=><i key={i} className={i<=activeStep?'active':''}/>)}</div>
+    <div className="cook-grid"><div className="cook-video"><div className="cook-art"><span className="pan">◡</span><span className="ingredients-art">✦ ✦</span></div><button className="video-control" onClick={()=>setPlaying(!playing)}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button><span className="timestamp">01:24 — 01:58</span></div>
+      <div className="cook-instruction"><span className="eyebrow">STEP {activeStep+1}</span><h1>{step.title}</h1><p>{step.text}</p><div className="cook-cue"><Camera/><div><strong>This is your checkpoint</strong><p>{step.cue}</p></div></div><div className="timer"><Clock3/><span><strong>{step.time}</strong> suggested time</span><button>Start timer</button></div></div></div>
+    <div className="cook-actions"><button className="secondary" disabled={activeStep===0} onClick={()=>setActiveStep(x=>x-1)}><ArrowLeft/> Previous</button>{activeStep<recipe.steps.length-1?<button className="primary" onClick={()=>setActiveStep(x=>x+1)}>Done, next step <ArrowRight/></button>:<button className="primary" onClick={onCompare}>Dish is ready <Camera/></button>}</div>
+    <button className="help"><MessageCircle/> Ask Andaaz</button>
+  </section>;
+}
+
+function Compare({onAgain,onHome}) {
+  const [dishPhoto, setDishPhoto] = useState(null);
+  const choosePhoto = event => {
+    const selected = event.target.files?.[0];
+    if (!selected) return;
+    const reader = new FileReader();
+    reader.onload = () => setDishPhoto(reader.result);
+    reader.readAsDataURL(selected);
+  };
+  const downloadRecipe = () => {
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
+    const left = 18, width = 174;
+    let y = 20;
+    const ensureSpace = needed => { if (y + needed > 280) { pdf.addPage(); y = 20; } };
+    const write = (text, size = 10, indent = 0, gap = 5) => {
+      pdf.setFontSize(size);
+      const lines = pdf.splitTextToSize(text, width - indent);
+      ensureSpace(lines.length * gap + 3);
+      pdf.text(lines, left + indent, y);
+      y += lines.length * gap + 3;
+    };
+    pdf.setFillColor(247, 242, 232); pdf.rect(0, 0, 210, 297, 'F');
+    pdf.setTextColor(173, 63, 36); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(13);
+    pdf.text('ANDAAZ · A FAMILY RECIPE PRESERVED', left, y); y += 12;
+    pdf.setTextColor(41, 35, 29); pdf.setFontSize(25); pdf.text(recipe.title, left, y); y += 9;
+    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(10);
+    pdf.text(`${recipe.time}  ·  ${recipe.servings} servings  ·  ${recipe.difficulty}`, left, y); y += 9;
+    if (dishPhoto) {
+      try { const type = dishPhoto.startsWith('data:image/png') ? 'PNG' : 'JPEG'; pdf.addImage(dishPhoto, type, left, y, width, 70, undefined, 'FAST'); y += 78; }
+      catch { write('Your finished dish photo could not be embedded, but the recipe is preserved below.'); }
+    }
+    pdf.setFont('helvetica', 'bold'); write('INGREDIENTS & MEASUREMENTS', 14); pdf.setFont('helvetica', 'normal');
+    recipe.ingredients.forEach((item, index) => {
+      write(`${index + 1}. ${item.name}${item.estimated ? ' (estimated from the video)' : ''}`, 11);
+      write(`As said: ${item.spoken}   |   Practical measure: ${item.measure}`, 9, 4, 4);
+      write(`Ratio: ${item.ratio}`, 9, 4, 4);
+    });
+    ensureSpace(18); pdf.setFont('helvetica', 'bold'); write('METHOD', 14); pdf.setFont('helvetica', 'normal');
+    recipe.steps.forEach((step, index) => {
+      write(`${index + 1}. ${step.title} (${step.time})`, 11);
+      write(step.text, 9, 4, 4); write(`Visual checkpoint: ${step.cue}`, 9, 4, 4);
+    });
+    ensureSpace(15); pdf.setTextColor(83, 105, 87);
+    write('Measurements marked “estimated” were inferred from the cook’s gesture and visible ingredient quantity. Adjust to taste—the andaaz is part of the recipe.', 8);
+    pdf.save('Andaaz-Paneer-Butter-Masala.pdf');
+  };
+  return <section className="compare page"><span className="eyebrow"><Sparkles/> THE MEMORY LIVES ON</span><h1>You made it your own.</h1><p>Recipes aren’t about perfect copies—they’re about carrying the feeling forward.</p><div className="comparison"><div className="compare-card original"><span>FROM THE VIDEO</span><div className="dish">◉</div><strong>Maa’s andaaz</strong></div><div className="match"><Sparkles/><strong>Beautiful match</strong><span>Colour · texture · consistency</span></div><label className="compare-card yours"><input type="file" accept="image/*" onChange={choosePhoto}/><span>YOUR DISH</span>{dishPhoto ? <img className="dish-preview" src={dishPhoto} alt="Your finished dish"/> : <div className="camera-upload"><Camera/><small>Add your final photo</small></div>}<strong>Your andaaz</strong></label></div><div className="memory-download"><div><strong>Keep this recipe forever</strong><span>Download the photo, method, two measurement forms and ratios as a PDF.</span></div><button className="primary" onClick={downloadRecipe}><Download/> Download recipe PDF</button></div><div className="compare-actions"><button className="secondary" onClick={onAgain}><RotateCcw/> Cook again</button><button className="secondary" onClick={onHome}>Preserve another recipe <Plus/></button></div></section>;
+}
+
+createRoot(document.getElementById('root')).render(<App/>);
