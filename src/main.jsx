@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowLeft, ArrowRight, Camera, Check, ChefHat, CircleCheck,
@@ -46,6 +46,11 @@ function App() {
   const [uploadedKey, setUploadedKey] = useState('');
   const [recipe, setRecipe] = useState(sampleRecipe);
   const [analysisError, setAnalysisError] = useState('');
+  const videoUrl = useMemo(() => file ? URL.createObjectURL(file) : '', [file]);
+
+  useEffect(() => () => {
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+  }, [videoUrl]);
 
   useEffect(() => {
     const welcome = setTimeout(() => setOpening(false), 1800);
@@ -168,8 +173,8 @@ function App() {
       {screen === 'upload' && <Upload file={file} setFile={setFile} language={language} setLanguage={setLanguage} uploading={uploading} uploadProgress={uploadProgress} uploadError={uploadError} onBack={() => navigate('home')} onStart={startUpload} />}
       {screen === 'processing' && <Processing progress={progress} status={status} error={analysisError} onBack={() => navigate('upload')} />}
       {screen === 'recipe' && <Recipe recipe={recipe} language={language} checked={checked} setChecked={setChecked} onCook={() => navigate('cook')} onBack={() => navigate('upload')} />}
-      {screen === 'cook' && <Cook recipe={recipe} activeStep={activeStep} setActiveStep={setActiveStep} playing={playing} setPlaying={setPlaying} onExit={() => navigate('recipe')} onCompare={() => navigate('compare')} />}
-      {screen === 'compare' && <Compare recipe={recipe} onAgain={() => navigate('cook')} onHome={() => navigate('home')} />}
+      {screen === 'cook' && <Cook recipe={recipe} videoUrl={videoUrl} activeStep={activeStep} setActiveStep={setActiveStep} playing={playing} setPlaying={setPlaying} onExit={() => navigate('recipe')} onCompare={() => navigate('compare')} />}
+      {screen === 'compare' && <Compare recipe={recipe} videoUrl={videoUrl} onAgain={() => navigate('cook')} onHome={() => navigate('home')} />}
     </main>
   </div>;
 }
@@ -257,17 +262,121 @@ function Recipe({recipe, language, checked, setChecked, onCook, onBack}) {
   </section>;
 }
 
-function Cook({recipe,activeStep,setActiveStep,playing,setPlaying,onExit,onCompare}) {
-  const step=recipe.steps[activeStep];
+const clockToSeconds = value => {
+  const parts = value.split(':').map(Number);
+  return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+};
+const timeRange = value => {
+  const matches = String(value || '').match(/\d{1,2}(?::\d{1,2}){1,2}/g);
+  if (!matches?.length) return null;
+  const start = clockToSeconds(matches[0]);
+  const end = matches[1] ? clockToSeconds(matches[1]) : null;
+  return { start, end: end != null && end > start ? end : null };
+};
+const durationFromText = value => {
+  const text = String(value || '').toLowerCase();
+  const range = timeRange(text);
+  if (range?.end) return range.end - range.start;
+  let seconds = 0;
+  const hours = text.match(/([\d.]+)\s*(?:hours?|hrs?|hr)\b/);
+  const minutes = text.match(/([\d.]+)\s*(?:minutes?|mins?|min)\b/);
+  const secs = text.match(/([\d.]+)\s*(?:seconds?|secs?|sec)\b/);
+  if (hours) seconds += Number(hours[1]) * 3600;
+  if (minutes) seconds += Number(minutes[1]) * 60;
+  if (secs) seconds += Number(secs[1]);
+  if (!seconds && /^\s*\d+(?::\d+){1,2}\s*$/.test(text)) seconds = clockToSeconds(text.trim());
+  return Math.max(0, Math.round(seconds));
+};
+const formatClock = total => {
+  const safe = Math.max(0, Math.round(total || 0));
+  const hours = Math.floor(safe / 3600), minutes = Math.floor((safe % 3600) / 60), seconds = safe % 60;
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}` : `${minutes}:${String(seconds).padStart(2, '0')}`;
+};
+
+function Cook({recipe,videoUrl,activeStep,setActiveStep,playing,setPlaying,onExit,onCompare}) {
+  const videoRef = useRef(null);
+  const step = recipe.steps[activeStep];
+  const segment = useMemo(() => timeRange(step.time), [step.time]);
+  const recipeSeconds = durationFromText(recipe.time);
+  const stepSeconds = durationFromText(step.time) || (recipeSeconds ? Math.round(recipeSeconds / recipe.steps.length) : 0);
+  const [remaining, setRemaining] = useState(stepSeconds);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [videoTime, setVideoTime] = useState(segment?.start || 0);
+  useEffect(() => {
+    setRemaining(stepSeconds); setTimerRunning(false); setPlaying(false);
+    if (videoRef.current && segment) videoRef.current.currentTime = segment.start;
+  }, [activeStep, stepSeconds, segment?.start]);
+  useEffect(() => {
+    if (!timerRunning || remaining <= 0) return;
+    const tick = setInterval(() => setRemaining(value => {
+      if (value <= 1) { setTimerRunning(false); return 0; }
+      return value - 1;
+    }), 1000);
+    return () => clearInterval(tick);
+  }, [timerRunning, remaining]);
+  const toggleVideo = async () => {
+    const video = videoRef.current;
+    if (!video || !videoUrl) return;
+    if (video.paused) {
+      if (segment?.end && (video.currentTime < segment.start || video.currentTime >= segment.end)) video.currentTime = segment.start;
+      try { await video.play(); setPlaying(true); } catch { setPlaying(false); }
+    } else { video.pause(); setPlaying(false); }
+  };
+  const updateVideoTime = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    setVideoTime(video.currentTime);
+    if (segment?.end && video.currentTime >= segment.end) {
+      video.pause(); video.currentTime = segment.end; setPlaying(false);
+    }
+  };
+  const resetTimer = () => { setRemaining(stepSeconds); setTimerRunning(false); };
   return <section className="cook"><div className="cook-top"><button className="back" onClick={onExit}><ArrowLeft/> Exit cook-along</button><span>Step {activeStep+1} of {recipe.steps.length}</span></div><div className="cook-progress">{recipe.steps.map((_,i)=><i key={i} className={i<=activeStep?'active':''}/>)}</div>
-    <div className="cook-grid"><div className="cook-video"><div className="cook-art"><span className="pan">◡</span><span className="ingredients-art">✦ ✦</span></div><button className="video-control" onClick={()=>setPlaying(!playing)}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button><span className="timestamp">01:24 — 01:58</span></div>
-      <div className="cook-instruction"><span className="eyebrow">STEP {activeStep+1}</span><h1>{step.title}</h1><p>{step.text}</p><div className="cook-cue"><Camera/><div><strong>This is your checkpoint</strong><p>{step.cue}</p></div></div><div className="timer"><Clock3/><span><strong>{step.time}</strong> suggested time</span><button>Start timer</button></div></div></div>
+    <div className="cook-grid"><div className="cook-video">{videoUrl ? <video ref={videoRef} src={videoUrl} preload="metadata" playsInline onClick={toggleVideo} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onTimeUpdate={updateVideoTime} onEnded={()=>setPlaying(false)}/> : <div className="cook-art"><span className="pan">◡</span><span className="ingredients-art">✦ ✦</span></div>}<button className="video-control" onClick={toggleVideo} disabled={!videoUrl}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button><span className="timestamp">{formatClock(videoTime)}{segment?.end ? ` — ${formatClock(segment.end)}` : ''}</span></div>
+      <div className="cook-instruction"><span className="eyebrow">STEP {activeStep+1}</span><h1>{step.title}</h1><p>{step.text}</p><div className="cook-cue"><Camera/><div><strong>This is your checkpoint</strong><p>{step.cue}</p></div></div><div className={`timer ${remaining === 0 ? 'timer-done' : ''}`}><Clock3/><span><strong>{stepSeconds ? formatClock(remaining) : step.time}</strong>{remaining === 0 ? 'step timer complete' : `recipe time · ${step.time}`}</span><div className="timer-actions"><button disabled={!stepSeconds || remaining === 0} onClick={()=>setTimerRunning(value=>!value)}>{timerRunning ? 'Pause timer' : remaining === 0 ? 'Completed' : 'Start timer'}</button><button className="timer-reset" disabled={!stepSeconds} onClick={resetTimer}><RotateCcw size={15}/></button></div></div></div></div>
     <div className="cook-actions"><button className="secondary" disabled={activeStep===0} onClick={()=>setActiveStep(x=>x-1)}><ArrowLeft/> Previous</button>{activeStep<recipe.steps.length-1?<button className="primary" onClick={()=>setActiveStep(x=>x+1)}>Done, next step <ArrowRight/></button>:<button className="primary" onClick={onCompare}>Dish is ready <Camera/></button>}</div>
     <button className="help"><MessageCircle/> Ask Andaaz</button>
   </section>;
 }
 
-function Compare({recipe,onAgain,onHome}) {
+const captureVideoFrame = videoUrl => new Promise(resolve => {
+  if (!videoUrl) return resolve(null);
+  const video = document.createElement('video');
+  video.src = videoUrl; video.muted = true; video.preload = 'metadata';
+  const finish = value => { video.removeAttribute('src'); video.load(); resolve(value); };
+  video.onerror = () => finish(null);
+  video.onloadedmetadata = () => { video.currentTime = Math.max(0, video.duration * .88); };
+  video.onseeked = () => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200; canvas.height = 700;
+      const context = canvas.getContext('2d');
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      finish(canvas.toDataURL('image/jpeg', .86));
+    } catch { finish(null); }
+  };
+});
+
+const ingredientArtwork = ingredients => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200; canvas.height = 470;
+  const context = canvas.getContext('2d');
+  const colours = ['#b64625','#d69736','#678060','#7f5138','#d0a13d','#a94830'];
+  context.fillStyle = '#f1e5d4'; context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = '#2b251f'; context.font = 'bold 44px serif';
+  context.fillText('The flavours in this family recipe', 58, 68);
+  ingredients.slice(0, 6).forEach((item, index) => {
+    const x = 65 + (index % 3) * 380, y = 120 + Math.floor(index / 3) * 170;
+    context.fillStyle = '#fffaf1'; context.beginPath(); context.roundRect(x, y, 335, 135, 22); context.fill();
+    context.fillStyle = '#d4c0a5'; context.beginPath(); context.ellipse(x + 72, y + 76, 55, 35, 0, 0, Math.PI * 2); context.fill();
+    context.fillStyle = colours[index % colours.length]; context.beginPath(); context.ellipse(x + 72, y + 68, 47, 27, 0, 0, Math.PI * 2); context.fill();
+    context.fillStyle = '#332b24'; context.font = 'bold 25px sans-serif'; context.fillText(item.name.slice(0, 21), x + 145, y + 58);
+    context.fillStyle = '#74675b'; context.font = '19px sans-serif'; context.fillText(String(item.measure || 'To taste').slice(0, 24), x + 145, y + 91);
+  });
+  return canvas.toDataURL('image/jpeg', .9);
+};
+
+function Compare({recipe,videoUrl,onAgain,onHome}) {
   const [dishPhoto, setDishPhoto] = useState(null);
   const choosePhoto = event => {
     const selected = event.target.files?.[0];
@@ -276,11 +385,18 @@ function Compare({recipe,onAgain,onHome}) {
     reader.onload = () => setDishPhoto(reader.result);
     reader.readAsDataURL(selected);
   };
-  const downloadRecipe = () => {
+  const downloadRecipe = async () => {
+    const heroPhoto = dishPhoto || await captureVideoFrame(videoUrl);
+    const spicesImage = ingredientArtwork(recipe.ingredients);
     const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
     const left = 18, width = 174;
     let y = 20;
-    const ensureSpace = needed => { if (y + needed > 280) { pdf.addPage(); y = 20; } };
+    const pageBackground = () => {
+      pdf.setFillColor(248, 243, 233); pdf.rect(0, 0, 210, 297, 'F');
+      pdf.setFillColor(173, 63, 36); pdf.rect(0, 0, 7, 297, 'F');
+      pdf.setDrawColor(220, 208, 190); pdf.line(18, 284, 192, 284);
+    };
+    const ensureSpace = needed => { if (y + needed > 276) { pdf.addPage(); pageBackground(); y = 20; } };
     const write = (text, size = 10, indent = 0, gap = 5) => {
       pdf.setFontSize(size);
       const lines = pdf.splitTextToSize(text, width - indent);
@@ -288,16 +404,18 @@ function Compare({recipe,onAgain,onHome}) {
       pdf.text(lines, left + indent, y);
       y += lines.length * gap + 3;
     };
-    pdf.setFillColor(247, 242, 232); pdf.rect(0, 0, 210, 297, 'F');
+    pageBackground();
     pdf.setTextColor(173, 63, 36); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(13);
     pdf.text('ANDAAZ · A FAMILY RECIPE PRESERVED', left, y); y += 12;
     pdf.setTextColor(41, 35, 29); pdf.setFontSize(25); pdf.text(recipe.title, left, y); y += 9;
     pdf.setFont('helvetica', 'normal'); pdf.setFontSize(10);
     pdf.text(`${recipe.time}  ·  ${recipe.servings} servings  ·  ${recipe.difficulty}`, left, y); y += 9;
-    if (dishPhoto) {
-      try { const type = dishPhoto.startsWith('data:image/png') ? 'PNG' : 'JPEG'; pdf.addImage(dishPhoto, type, left, y, width, 70, undefined, 'FAST'); y += 78; }
+    if (heroPhoto) {
+      try { const type = heroPhoto.startsWith('data:image/png') ? 'PNG' : 'JPEG'; pdf.addImage(heroPhoto, type, left, y, width, 70, undefined, 'FAST'); y += 78; }
       catch { write('Your finished dish photo could not be embedded, but the recipe is preserved below.'); }
     }
+    ensureSpace(75);
+    try { pdf.addImage(spicesImage, 'JPEG', left, y, width, 68, undefined, 'FAST'); y += 76; } catch {}
     pdf.setFont('helvetica', 'bold'); write('INGREDIENTS & MEASUREMENTS', 14); pdf.setFont('helvetica', 'normal');
     recipe.ingredients.forEach((item, index) => {
       write(`${index + 1}. ${item.name}${item.estimated ? ' (estimated from the video)' : ''}`, 11);
@@ -311,6 +429,11 @@ function Compare({recipe,onAgain,onHome}) {
     });
     ensureSpace(15); pdf.setTextColor(83, 105, 87);
     write('Measurements marked “estimated” were inferred from the cook’s gesture and visible ingredient quantity. Adjust to taste—the andaaz is part of the recipe.', 8);
+    const pages = pdf.getNumberOfPages();
+    for (let page = 1; page <= pages; page += 1) {
+      pdf.setPage(page); pdf.setTextColor(116, 103, 90); pdf.setFontSize(8);
+      pdf.text(`ANDAAZ · FAMILY RECIPES, PRESERVED                                      ${page} / ${pages}`, 18, 291);
+    }
     const safeTitle = recipe.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
     pdf.save(`Andaaz-${safeTitle || 'Family-Recipe'}.pdf`);
   };
