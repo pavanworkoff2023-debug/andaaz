@@ -40,6 +40,9 @@ function App() {
   const [activeStep, setActiveStep] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [checked, setChecked] = useState([]);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [uploadedKey, setUploadedKey] = useState('');
 
   useEffect(() => {
     const welcome = setTimeout(() => setOpening(false), 1800);
@@ -65,7 +68,33 @@ function App() {
 
   const status = useMemo(() => progress < 28 ? 'Listening to every word…' : progress < 56 ? 'Watching hands and ingredients…' : progress < 82 ? 'Matching gestures with instructions…' : 'Writing your recipe…', [progress]);
 
-  const startUpload = () => file && navigate('processing');
+  const startUpload = async () => {
+    if (!file || uploading) return;
+    setUploading(true);
+    setUploadError('');
+    try {
+      const prepare = await fetch('https://fpbdbfxk5ezibkhisdamqfovf40wjqsh.lambda-url.ap-south-1.on.aws/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: file.name, contentType: file.type, fileSize: file.size })
+      });
+      const upload = await prepare.json();
+      if (!prepare.ok) throw new Error(upload.message || 'Could not prepare the upload.');
+
+      const form = new FormData();
+      Object.entries(upload.fields).forEach(([key, value]) => form.append(key, value));
+      form.append('file', file);
+      const stored = await fetch(upload.uploadUrl, { method: 'POST', body: form });
+      if (!stored.ok) throw new Error('The video could not be stored securely. Please try again.');
+
+      setUploadedKey(upload.key);
+      navigate('processing');
+    } catch (error) {
+      setUploadError(error.message || 'Upload failed. Please try again.');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   return <div className="app-shell">
     {opening && <LoadingScene opening />}
@@ -77,7 +106,7 @@ function App() {
 
     <main>
       {screen === 'home' && <Home onStart={() => navigate('upload')} />}
-      {screen === 'upload' && <Upload file={file} setFile={setFile} language={language} setLanguage={setLanguage} onBack={() => navigate('home')} onStart={startUpload} />}
+      {screen === 'upload' && <Upload file={file} setFile={setFile} language={language} setLanguage={setLanguage} uploading={uploading} uploadError={uploadError} onBack={() => navigate('home')} onStart={startUpload} />}
       {screen === 'processing' && <Processing progress={progress} status={status} />}
       {screen === 'recipe' && <Recipe checked={checked} setChecked={setChecked} onCook={() => navigate('cook')} onBack={() => navigate('upload')} />}
       {screen === 'cook' && <Cook activeStep={activeStep} setActiveStep={setActiveStep} playing={playing} setPlaying={setPlaying} onExit={() => navigate('recipe')} onCompare={() => navigate('compare')} />}
@@ -138,7 +167,7 @@ function Home({ onStart }) {
 
 function Feature({n, icon, title, text}) { return <article className="feature"><span className="feature-n">{n}</span><div className="feature-icon">{icon}</div><h3>{title}</h3><p>{text}</p></article>; }
 
-function Upload({file, setFile, language, setLanguage, onBack, onStart}) {
+function Upload({file, setFile, language, setLanguage, uploading, uploadError, onBack, onStart}) {
   return <section className="page narrow"><button className="back" onClick={onBack}><ArrowLeft size={17}/> Back</button><div className="page-head"><span className="eyebrow"><UploadCloud size={16}/> PRESERVE A RECIPE</span><h1>Share a cooking memory.</h1><p>Choose a clear video where the cook and their hands are visible. Natural conversation is perfect.</p></div>
     <label className={`dropzone ${file ? 'has-file' : ''}`}>
       <input type="file" accept="video/*" onChange={e => setFile(e.target.files?.[0] || null)}/>
@@ -146,7 +175,8 @@ function Upload({file, setFile, language, setLanguage, onBack, onStart}) {
     </label>
     <div className="field"><label><Languages size={17}/> What language is spoken?</label><select value={language} onChange={e => setLanguage(e.target.value)}><option>Hindi + English</option><option>Hindi</option><option>English</option><option>Telugu</option><option>Tamil</option><option>Bengali</option><option>Marathi</option><option>Punjabi</option></select></div>
     <div className="privacy"><span>♡</span><p><strong>Your family memory stays yours.</strong><br/>The video is used only to create this recipe.</p></div>
-    <button className="primary full" disabled={!file} onClick={onStart}>Understand this recipe <Sparkles size={18}/></button>
+    {uploadError && <div className="upload-error">{uploadError}</div>}
+    <button className="primary full" disabled={!file || uploading} onClick={onStart}>{uploading ? 'Uploading securely…' : 'Understand this recipe'} <Sparkles size={18}/></button>
   </section>;
 }
 
