@@ -172,7 +172,7 @@ function App() {
       {screen === 'home' && <Home onStart={() => navigate('upload')} />}
       {screen === 'upload' && <Upload file={file} setFile={setFile} language={language} setLanguage={setLanguage} uploading={uploading} uploadProgress={uploadProgress} uploadError={uploadError} onBack={() => navigate('home')} onStart={startUpload} />}
       {screen === 'processing' && <Processing progress={progress} status={status} error={analysisError} onBack={() => navigate('upload')} />}
-      {screen === 'recipe' && <Recipe recipe={recipe} language={language} checked={checked} setChecked={setChecked} onCook={() => navigate('cook')} onBack={() => navigate('upload')} />}
+      {screen === 'recipe' && <Recipe recipe={recipe} videoUrl={videoUrl} language={language} checked={checked} setChecked={setChecked} onCook={() => navigate('cook')} onBack={() => navigate('upload')} />}
       {screen === 'cook' && <Cook recipe={recipe} videoUrl={videoUrl} activeStep={activeStep} setActiveStep={setActiveStep} playing={playing} setPlaying={setPlaying} onExit={() => navigate('recipe')} onCompare={() => navigate('compare')} />}
       {screen === 'compare' && <Compare recipe={recipe} videoUrl={videoUrl} onAgain={() => navigate('cook')} onHome={() => navigate('home')} />}
     </main>
@@ -252,9 +252,9 @@ function Upload({file, setFile, language, setLanguage, uploading, uploadProgress
 
 function Processing({progress, status, error, onBack}) { return <section className="processing"><div className="processing-orbit"><div className="orbit one"/><div className="orbit two"/><ChefHat size={44}/></div><span className="eyebrow">ANDAAZ IS WATCHING CLOSELY</span><h1>{error ? 'We could not finish this recipe.' : status}</h1><p>{error || 'Amazon Nova is bringing together the cook’s words, gestures and visual cues.'}</p>{!error && <><div className="progress"><i style={{width:`${progress}%`}}/></div><strong>{progress}%</strong><div className="processing-stages"><span className={progress > 15 ? 'done':''}><Check/> Speech</span><span className={progress > 42 ? 'done':''}><Check/> Ingredients</span><span className={progress > 70 ? 'done':''}><Check/> Visual cues</span><span className={progress === 100 ? 'done':''}><Check/> Recipe</span></div><small>Please keep this page open. A real video analysis may take several minutes.</small></>}{error && <button className="primary" onClick={onBack}>Try another video</button>}</section>; }
 
-function Recipe({recipe, language, checked, setChecked, onCook, onBack}) {
+function Recipe({recipe, videoUrl, language, checked, setChecked, onCook, onBack}) {
   const toggle = i => setChecked(c => c.includes(i) ? c.filter(x => x !== i) : [...c, i]);
-  return <section className="page recipe-page"><button className="back" onClick={onBack}><ArrowLeft size={17}/> New video</button><div className="recipe-title"><div><span className="eyebrow"><CircleCheck size={16}/> RECIPE PRESERVED</span><h1>{recipe.title}</h1><p>{recipe.subtitle}</p></div><button className="primary" onClick={onCook}>Start cooking <ChefHat size={18}/></button></div>
+  return <section className="page recipe-page"><button className="back" onClick={onBack}><ArrowLeft size={17}/> New video</button><div className="recipe-title"><div><span className="eyebrow"><CircleCheck size={16}/> RECIPE PRESERVED</span><h1>{recipe.title}</h1><p>{recipe.subtitle}</p></div><div className="recipe-title-actions"><button className="secondary" onClick={()=>downloadRecipePdf(recipe, videoUrl)}><Download size={18}/> Download PDF</button><button className="primary" onClick={onCook}>Start cooking <ChefHat size={18}/></button></div></div>
     <div className="recipe-meta"><span><Clock3/> {recipe.time}</span><span><ChefHat/> {recipe.servings} servings</span><span><Flame/> {recipe.difficulty}</span><span><Languages/> {language}</span></div>
     <div className="recipe-layout"><aside className="ingredients"><h2>What you’ll need</h2><p>Tap as you gather each ingredient. ✦ means visually estimated.</p>{recipe.ingredients.map((item,i) => <button key={item.name} onClick={() => toggle(i)} className={checked.includes(i)?'checked':''}><span className="check-box">{checked.includes(i)&&<Check/>}</span><span className="ingredient-copy"><strong>{item.name}{item.estimated ? ' ✦' : ''}</strong><small>{item.spoken}</small><small>Ratio: {item.ratio}</small></span><em>{item.measure}</em></button>)}</aside>
       <div className="method"><h2>The method</h2><p>Built from what was said—and what was shown.</p>{recipe.steps.map((s,i)=><article className="method-step" key={s.title}><div className="step-no">{i+1}</div><div><div className="step-top"><h3>{s.title}</h3><span><Clock3/> {s.time}</span></div><p>{s.text}</p><div className="visual-cue"><Camera size={17}/><span><strong>Watch for this</strong>{s.cue}</span></div></div></article>)}</div>
@@ -357,24 +357,110 @@ const captureVideoFrame = videoUrl => new Promise(resolve => {
   };
 });
 
-const ingredientArtwork = ingredients => {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1200; canvas.height = 470;
-  const context = canvas.getContext('2d');
-  const colours = ['#b64625','#d69736','#678060','#7f5138','#d0a13d','#a94830'];
-  context.fillStyle = '#f1e5d4'; context.fillRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = '#2b251f'; context.font = 'bold 44px serif';
-  context.fillText('The flavours in this family recipe', 58, 68);
-  ingredients.slice(0, 6).forEach((item, index) => {
-    const x = 65 + (index % 3) * 380, y = 120 + Math.floor(index / 3) * 170;
-    context.fillStyle = '#fffaf1'; context.beginPath(); context.roundRect(x, y, 335, 135, 22); context.fill();
-    context.fillStyle = '#d4c0a5'; context.beginPath(); context.ellipse(x + 72, y + 76, 55, 35, 0, 0, Math.PI * 2); context.fill();
-    context.fillStyle = colours[index % colours.length]; context.beginPath(); context.ellipse(x + 72, y + 68, 47, 27, 0, 0, Math.PI * 2); context.fill();
-    context.fillStyle = '#332b24'; context.font = 'bold 25px sans-serif'; context.fillText(item.name.slice(0, 21), x + 145, y + 58);
-    context.fillStyle = '#74675b'; context.font = '19px sans-serif'; context.fillText(String(item.measure || 'To taste').slice(0, 24), x + 145, y + 91);
-  });
-  return canvas.toDataURL('image/jpeg', .9);
+const pdfTheme = title => {
+  const value = String(title || '').toLowerCase();
+  if (/salad|greens|vegetable/.test(value)) return { sky:[134,177,216], peach:[255,213,174], accent:[65,143,101], ink:[43,49,43] };
+  if (/dal|lentil|chana/.test(value)) return { sky:[222,169,54], peach:[250,218,151], accent:[174,65,36], ink:[53,43,29] };
+  if (/paneer|curry|masala|tomato/.test(value)) return { sky:[184,74,44], peach:[244,195,139], accent:[92,119,76], ink:[50,39,31] };
+  if (/rice|biryani|pulao/.test(value)) return { sky:[225,142,48], peach:[251,220,157], accent:[67,116,75], ink:[48,41,31] };
+  if (/sweet|halwa|kheer|dessert|cake/.test(value)) return { sky:[205,129,139], peach:[252,217,201], accent:[145,72,87], ink:[57,40,45] };
+  return { sky:[122,159,187], peach:[246,204,166], accent:[173,63,36], ink:[45,38,31] };
 };
+
+const spiceColour = name => {
+  const value = String(name || '').toLowerCase();
+  if (/turmeric|haldi|saffron/.test(value)) return [222,159,32];
+  if (/chilli|paprika|tomato/.test(value)) return [184,59,34];
+  if (/coriander|mint|leaf|spinach/.test(value)) return [82,125,69];
+  if (/pepper|clove|cardamom|cinnamon|cumin|garam/.test(value)) return [104,67,43];
+  return [194,128,55];
+};
+
+async function downloadRecipePdf(recipe, videoUrl, dishPhoto = null) {
+  const heroPhoto = dishPhoto || await captureVideoFrame(videoUrl);
+  const theme = pdfTheme(recipe.title);
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
+  const pageW = 210, pageH = 297, margin = 18;
+  const setColour = colour => pdf.setFillColor(...colour);
+  const notebook = (heading, kicker) => {
+    setColour([255,249,223]); pdf.rect(0,0,pageW,pageH,'F');
+    setColour(theme.sky); pdf.circle(195,8,55,'F');
+    setColour(theme.peach); pdf.circle(8,4,40,'F');
+    pdf.setDrawColor(114,190,191); pdf.setLineWidth(.25);
+    for (let line = 55; line < 282; line += 8) pdf.line(13,line,197,line);
+    pdf.setDrawColor(225,100,94); pdf.setLineWidth(.5); pdf.line(24,47,24,282);
+    pdf.setTextColor(...theme.accent); pdf.setFont('helvetica','bold'); pdf.setFontSize(9); pdf.text(kicker.toUpperCase(),margin,22);
+    pdf.setTextColor(...theme.ink); pdf.setFont('helvetica','bold'); pdf.setFontSize(25); pdf.text(heading,margin,37);
+  };
+  const footer = () => {
+    pdf.setTextColor(105,91,75); pdf.setFont('helvetica','normal'); pdf.setFontSize(7.5);
+    pdf.text('ANDAAZ · FAMILY RECIPES, PRESERVED',margin,291);
+    pdf.text(String(pdf.getCurrentPageInfo().pageNumber),190,291,{align:'right'});
+  };
+
+  // Cover - dynamic colours and an actual frame from the uploaded cooking video.
+  setColour(theme.sky); pdf.rect(0,0,pageW,pageH,'F');
+  setColour(theme.peach); pdf.ellipse(56,26,86,34,'F'); pdf.ellipse(162,61,79,43,'F'); pdf.ellipse(62,274,92,39,'F');
+  setColour([255,246,215]); pdf.roundedRect(15,48,180,226,4,4,'F');
+  pdf.setTextColor(...theme.accent); pdf.setFont('helvetica','bold'); pdf.setFontSize(9); pdf.text('A FAMILY RECIPE, PRESERVED',25,67);
+  pdf.setTextColor(...theme.ink); pdf.setFont('helvetica','bold'); pdf.setFontSize(29);
+  const titleLines = pdf.splitTextToSize(String(recipe.title).toUpperCase(),150);
+  pdf.text(titleLines,25,84); const titleBottom = 84 + titleLines.length * 10;
+  pdf.setFont('helvetica','normal'); pdf.setFontSize(10); pdf.setTextColor(91,77,64);
+  pdf.text(`${recipe.time}   ·   ${recipe.servings} servings   ·   ${recipe.difficulty}`,25,titleBottom+7);
+  if (heroPhoto) {
+    setColour([255,255,255]); pdf.roundedRect(37,titleBottom+17,140,91,2,2,'F');
+    try {
+      const type = heroPhoto.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+      pdf.addImage(heroPhoto,type,42,titleBottom+22,130,70,undefined,'FAST');
+      pdf.setTextColor(112,96,80); pdf.setFontSize(8); pdf.text('A moment from the original family video',45,titleBottom+101);
+    } catch {}
+  }
+  // Dish-specific spice bowls make each cover change with the extracted recipe.
+  recipe.ingredients.slice(0,5).forEach((item,index) => {
+    const x = 35 + index * 30, y = 248 + (index%2)*5;
+    setColour([218,191,150]); pdf.ellipse(x,y,12,5,'F'); setColour(spiceColour(item.name)); pdf.ellipse(x,y-2,10,4,'F');
+  });
+  pdf.setTextColor(...theme.ink); pdf.setFont('helvetica','bold'); pdf.setFontSize(11); pdf.text('Made with memory, measured with andaaz.',25,267);
+  footer();
+
+  // Ingredient notebook pages.
+  pdf.addPage(); notebook('Ingredients','Gather the flavours');
+  let y = 64;
+  recipe.ingredients.forEach((item,index) => {
+    const nameLines = pdf.splitTextToSize(`${index+1}. ${item.name}`,105);
+    const detail = `${item.measure || 'To taste'}${item.ratio ? `  ·  Ratio ${item.ratio}` : ''}`;
+    const detailLines = pdf.splitTextToSize(detail,125);
+    const needed = Math.max(16, nameLines.length*5 + detailLines.length*4 + 8);
+    if (y + needed > 278) { footer(); pdf.addPage(); notebook('Ingredients continued','Gather the flavours'); y=64; }
+    const colour = spiceColour(item.name);
+    setColour([219,194,158]); pdf.ellipse(36,y+3,9,4,'F'); setColour(colour); pdf.ellipse(36,y+1.5,7.5,3,'F');
+    pdf.setTextColor(...theme.ink); pdf.setFont('helvetica','bold'); pdf.setFontSize(10.5); pdf.text(nameLines,50,y);
+    pdf.setFont('helvetica','normal'); pdf.setFontSize(8.5); pdf.setTextColor(93,78,65); pdf.text(detailLines,50,y+nameLines.length*5+1);
+    if (item.spoken) { pdf.setFont('helvetica','italic'); pdf.setFontSize(7.5); pdf.text(pdf.splitTextToSize(`From the video: ${item.spoken}`,130),50,y+nameLines.length*5+detailLines.length*4+3); }
+    y += needed;
+  });
+  footer();
+
+  // Direction notebook pages with checkpoints.
+  pdf.addPage(); notebook('Directions','Cook it like they did'); y=64;
+  recipe.steps.forEach((step,index) => {
+    const instruction = pdf.splitTextToSize(step.text || '',148);
+    const cue = pdf.splitTextToSize(`Watch for: ${step.cue || 'Follow the visible texture and colour.'}`,142);
+    const needed = 18 + instruction.length*4.7 + cue.length*4 + 8;
+    if (y + needed > 278) { footer(); pdf.addPage(); notebook('Directions continued','Cook it like they did'); y=64; }
+    setColour(theme.accent); pdf.circle(34,y-2,7,'F'); pdf.setTextColor(255,255,255); pdf.setFont('helvetica','bold'); pdf.setFontSize(10); pdf.text(String(index+1),34,y+1,{align:'center'});
+    pdf.setTextColor(...theme.ink); pdf.setFont('helvetica','bold'); pdf.setFontSize(12); pdf.text(step.title || `Step ${index+1}`,46,y);
+    pdf.setFont('helvetica','normal'); pdf.setFontSize(8); pdf.setTextColor(...theme.accent); pdf.text(step.time || '',190,y,{align:'right'});
+    pdf.setTextColor(71,61,52); pdf.setFontSize(9.5); pdf.text(instruction,46,y+8);
+    const cueY = y+11+instruction.length*4.7; setColour([236,239,220]); pdf.roundedRect(43,cueY-4,150,cue.length*4+7,2,2,'F');
+    pdf.setTextColor(71,99,72); pdf.setFontSize(8); pdf.text(cue,48,cueY);
+    y += needed;
+  });
+  footer();
+  const safeTitle = String(recipe.title).replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'');
+  pdf.save(`Andaaz-${safeTitle || 'Family-Recipe'}.pdf`);
+}
 
 function Compare({recipe,videoUrl,onAgain,onHome}) {
   const [dishPhoto, setDishPhoto] = useState(null);
@@ -385,58 +471,7 @@ function Compare({recipe,videoUrl,onAgain,onHome}) {
     reader.onload = () => setDishPhoto(reader.result);
     reader.readAsDataURL(selected);
   };
-  const downloadRecipe = async () => {
-    const heroPhoto = dishPhoto || await captureVideoFrame(videoUrl);
-    const spicesImage = ingredientArtwork(recipe.ingredients);
-    const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
-    const left = 18, width = 174;
-    let y = 20;
-    const pageBackground = () => {
-      pdf.setFillColor(248, 243, 233); pdf.rect(0, 0, 210, 297, 'F');
-      pdf.setFillColor(173, 63, 36); pdf.rect(0, 0, 7, 297, 'F');
-      pdf.setDrawColor(220, 208, 190); pdf.line(18, 284, 192, 284);
-    };
-    const ensureSpace = needed => { if (y + needed > 276) { pdf.addPage(); pageBackground(); y = 20; } };
-    const write = (text, size = 10, indent = 0, gap = 5) => {
-      pdf.setFontSize(size);
-      const lines = pdf.splitTextToSize(text, width - indent);
-      ensureSpace(lines.length * gap + 3);
-      pdf.text(lines, left + indent, y);
-      y += lines.length * gap + 3;
-    };
-    pageBackground();
-    pdf.setTextColor(173, 63, 36); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(13);
-    pdf.text('ANDAAZ · A FAMILY RECIPE PRESERVED', left, y); y += 12;
-    pdf.setTextColor(41, 35, 29); pdf.setFontSize(25); pdf.text(recipe.title, left, y); y += 9;
-    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(10);
-    pdf.text(`${recipe.time}  ·  ${recipe.servings} servings  ·  ${recipe.difficulty}`, left, y); y += 9;
-    if (heroPhoto) {
-      try { const type = heroPhoto.startsWith('data:image/png') ? 'PNG' : 'JPEG'; pdf.addImage(heroPhoto, type, left, y, width, 70, undefined, 'FAST'); y += 78; }
-      catch { write('Your finished dish photo could not be embedded, but the recipe is preserved below.'); }
-    }
-    ensureSpace(75);
-    try { pdf.addImage(spicesImage, 'JPEG', left, y, width, 68, undefined, 'FAST'); y += 76; } catch {}
-    pdf.setFont('helvetica', 'bold'); write('INGREDIENTS & MEASUREMENTS', 14); pdf.setFont('helvetica', 'normal');
-    recipe.ingredients.forEach((item, index) => {
-      write(`${index + 1}. ${item.name}${item.estimated ? ' (estimated from the video)' : ''}`, 11);
-      write(`As said: ${item.spoken}   |   Practical measure: ${item.measure}`, 9, 4, 4);
-      write(`Ratio: ${item.ratio}`, 9, 4, 4);
-    });
-    ensureSpace(18); pdf.setFont('helvetica', 'bold'); write('METHOD', 14); pdf.setFont('helvetica', 'normal');
-    recipe.steps.forEach((step, index) => {
-      write(`${index + 1}. ${step.title} (${step.time})`, 11);
-      write(step.text, 9, 4, 4); write(`Visual checkpoint: ${step.cue}`, 9, 4, 4);
-    });
-    ensureSpace(15); pdf.setTextColor(83, 105, 87);
-    write('Measurements marked “estimated” were inferred from the cook’s gesture and visible ingredient quantity. Adjust to taste—the andaaz is part of the recipe.', 8);
-    const pages = pdf.getNumberOfPages();
-    for (let page = 1; page <= pages; page += 1) {
-      pdf.setPage(page); pdf.setTextColor(116, 103, 90); pdf.setFontSize(8);
-      pdf.text(`ANDAAZ · FAMILY RECIPES, PRESERVED                                      ${page} / ${pages}`, 18, 291);
-    }
-    const safeTitle = recipe.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
-    pdf.save(`Andaaz-${safeTitle || 'Family-Recipe'}.pdf`);
-  };
+  const downloadRecipe = () => downloadRecipePdf(recipe,videoUrl,dishPhoto);
   return <section className="compare page"><span className="eyebrow"><Sparkles/> THE MEMORY LIVES ON</span><h1>You made it your own.</h1><p>Recipes aren’t about perfect copies—they’re about carrying the feeling forward.</p><div className="comparison"><div className="compare-card original"><span>FROM THE VIDEO</span><div className="dish">◉</div><strong>Maa’s andaaz</strong></div><div className="match"><Sparkles/><strong>Beautiful match</strong><span>Colour · texture · consistency</span></div><label className="compare-card yours"><input type="file" accept="image/*" onChange={choosePhoto}/><span>YOUR DISH</span>{dishPhoto ? <img className="dish-preview" src={dishPhoto} alt="Your finished dish"/> : <div className="camera-upload"><Camera/><small>Add your final photo</small></div>}<strong>Your andaaz</strong></label></div><div className="memory-download"><div><strong>Keep this recipe forever</strong><span>Download the photo, method, two measurement forms and ratios as a PDF.</span></div><button className="primary" onClick={downloadRecipe}><Download/> Download recipe PDF</button></div><div className="compare-actions"><button className="secondary" onClick={onAgain}><RotateCcw/> Cook again</button><button className="secondary" onClick={onHome}>Preserve another recipe <Plus/></button></div></section>;
 }
 
