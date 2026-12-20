@@ -51,10 +51,13 @@ function App() {
   }, []);
 
   const navigate = nextScreen => {
-    if (nextScreen === screen || transitioning) return;
-    setTransitioning(true);
-    setTimeout(() => setScreen(nextScreen), 620);
-    setTimeout(() => setTransitioning(false), 1050);
+    if (nextScreen === screen) return;
+    setTransitioning(current => {
+      if (current) return current;
+      setTimeout(() => setScreen(nextScreen), 620);
+      setTimeout(() => setTransitioning(false), 1050);
+      return true;
+    });
   };
 
   useEffect(() => {
