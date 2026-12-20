@@ -8,7 +8,7 @@ import {
 import { jsPDF } from 'jspdf';
 import './styles.css';
 
-const recipe = {
+const sampleRecipe = {
   title: 'Maa’s Paneer Butter Masala',
   subtitle: 'Extracted from your 4:32 family video',
   time: '35 min', servings: 4, difficulty: 'Medium',
@@ -44,6 +44,8 @@ function App() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState('');
   const [uploadedKey, setUploadedKey] = useState('');
+  const [recipe, setRecipe] = useState(sampleRecipe);
+  const [analysisError, setAnalysisError] = useState('');
 
   useEffect(() => {
     const welcome = setTimeout(() => setOpening(false), 1800);
@@ -61,14 +63,45 @@ function App() {
   };
 
   useEffect(() => {
-    if (screen !== 'processing') return;
+    if (screen !== 'processing' || !uploadedKey) return;
+    let cancelled = false;
     setProgress(0);
-    const timer = setInterval(() => setProgress(p => {
-      if (p >= 100) { clearInterval(timer); setTimeout(() => navigate('recipe'), 350); return 100; }
-      return p + 2;
-    }), 65);
-    return () => clearInterval(timer);
-  }, [screen]);
+    setAnalysisError('');
+
+    const timer = setInterval(() => {
+      setProgress(value => Math.min(value + (value < 55 ? 3 : 1), 92));
+    }, 900);
+
+    const analyze = async () => {
+      try {
+        const request = await fetch('https://fpbdbfxk5ezibkhisdamqfovf40wjqsh.lambda-url.ap-south-1.on.aws/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'analyze', key: uploadedKey, language })
+        });
+        const result = await request.json();
+        if (!request.ok) throw new Error(result.error || result.message || 'Video analysis failed.');
+        if (!result.recipe?.ingredients?.length || !result.recipe?.steps?.length) {
+          throw new Error('The AI response did not contain a complete recipe.');
+        }
+        if (cancelled) return;
+        clearInterval(timer);
+        setRecipe(result.recipe);
+        setProgress(100);
+        setTimeout(() => navigate('recipe'), 700);
+      } catch (error) {
+        if (cancelled) return;
+        clearInterval(timer);
+        setAnalysisError(error.message || 'Could not understand this video.');
+      }
+    };
+
+    analyze();
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [screen, uploadedKey]);
 
   const status = useMemo(() => progress < 28 ? 'Listening to every word…' : progress < 56 ? 'Watching hands and ingredients…' : progress < 82 ? 'Matching gestures with instructions…' : 'Writing your recipe…', [progress]);
 
@@ -112,6 +145,8 @@ function App() {
       });
 
       setUploadedKey(upload.key);
+      setActiveStep(0);
+      setChecked([]);
       navigate('processing');
     } catch (error) {
       setUploadError(error.message || 'Upload failed. Please try again.');
@@ -131,10 +166,10 @@ function App() {
     <main>
       {screen === 'home' && <Home onStart={() => navigate('upload')} />}
       {screen === 'upload' && <Upload file={file} setFile={setFile} language={language} setLanguage={setLanguage} uploading={uploading} uploadProgress={uploadProgress} uploadError={uploadError} onBack={() => navigate('home')} onStart={startUpload} />}
-      {screen === 'processing' && <Processing progress={progress} status={status} />}
-      {screen === 'recipe' && <Recipe checked={checked} setChecked={setChecked} onCook={() => navigate('cook')} onBack={() => navigate('upload')} />}
-      {screen === 'cook' && <Cook activeStep={activeStep} setActiveStep={setActiveStep} playing={playing} setPlaying={setPlaying} onExit={() => navigate('recipe')} onCompare={() => navigate('compare')} />}
-      {screen === 'compare' && <Compare onAgain={() => navigate('cook')} onHome={() => navigate('home')} />}
+      {screen === 'processing' && <Processing progress={progress} status={status} error={analysisError} onBack={() => navigate('upload')} />}
+      {screen === 'recipe' && <Recipe recipe={recipe} language={language} checked={checked} setChecked={setChecked} onCook={() => navigate('cook')} onBack={() => navigate('upload')} />}
+      {screen === 'cook' && <Cook recipe={recipe} activeStep={activeStep} setActiveStep={setActiveStep} playing={playing} setPlaying={setPlaying} onExit={() => navigate('recipe')} onCompare={() => navigate('compare')} />}
+      {screen === 'compare' && <Compare recipe={recipe} onAgain={() => navigate('cook')} onHome={() => navigate('home')} />}
     </main>
   </div>;
 }
@@ -210,19 +245,19 @@ function Upload({file, setFile, language, setLanguage, uploading, uploadProgress
   </section>;
 }
 
-function Processing({progress, status}) { return <section className="processing"><div className="processing-orbit"><div className="orbit one"/><div className="orbit two"/><ChefHat size={44}/></div><span className="eyebrow">AND Team is watching closely</span><h1>{status}</h1><p>We’re bringing together the cook’s words, gestures and visual cues.</p><div className="progress"><i style={{width:`${progress}%`}}/></div><strong>{progress}%</strong><div className="processing-stages"><span className={progress > 15 ? 'done':''}><Check/> Speech</span><span className={progress > 42 ? 'done':''}><Check/> Ingredients</span><span className={progress > 70 ? 'done':''}><Check/> Visual cues</span><span className={progress === 100 ? 'done':''}><Check/> Recipe</span></div><small>Please keep this page open. Usually takes under two minutes.</small></section>; }
+function Processing({progress, status, error, onBack}) { return <section className="processing"><div className="processing-orbit"><div className="orbit one"/><div className="orbit two"/><ChefHat size={44}/></div><span className="eyebrow">ANDAAZ IS WATCHING CLOSELY</span><h1>{error ? 'We could not finish this recipe.' : status}</h1><p>{error || 'Amazon Nova is bringing together the cook’s words, gestures and visual cues.'}</p>{!error && <><div className="progress"><i style={{width:`${progress}%`}}/></div><strong>{progress}%</strong><div className="processing-stages"><span className={progress > 15 ? 'done':''}><Check/> Speech</span><span className={progress > 42 ? 'done':''}><Check/> Ingredients</span><span className={progress > 70 ? 'done':''}><Check/> Visual cues</span><span className={progress === 100 ? 'done':''}><Check/> Recipe</span></div><small>Please keep this page open. A real video analysis may take several minutes.</small></>}{error && <button className="primary" onClick={onBack}>Try another video</button>}</section>; }
 
-function Recipe({checked, setChecked, onCook, onBack}) {
+function Recipe({recipe, language, checked, setChecked, onCook, onBack}) {
   const toggle = i => setChecked(c => c.includes(i) ? c.filter(x => x !== i) : [...c, i]);
   return <section className="page recipe-page"><button className="back" onClick={onBack}><ArrowLeft size={17}/> New video</button><div className="recipe-title"><div><span className="eyebrow"><CircleCheck size={16}/> RECIPE PRESERVED</span><h1>{recipe.title}</h1><p>{recipe.subtitle}</p></div><button className="primary" onClick={onCook}>Start cooking <ChefHat size={18}/></button></div>
-    <div className="recipe-meta"><span><Clock3/> {recipe.time}</span><span><ChefHat/> {recipe.servings} servings</span><span><Flame/> {recipe.difficulty}</span><span><Languages/> Hindi + English</span></div>
+    <div className="recipe-meta"><span><Clock3/> {recipe.time}</span><span><ChefHat/> {recipe.servings} servings</span><span><Flame/> {recipe.difficulty}</span><span><Languages/> {language}</span></div>
     <div className="recipe-layout"><aside className="ingredients"><h2>What you’ll need</h2><p>Tap as you gather each ingredient. ✦ means visually estimated.</p>{recipe.ingredients.map((item,i) => <button key={item.name} onClick={() => toggle(i)} className={checked.includes(i)?'checked':''}><span className="check-box">{checked.includes(i)&&<Check/>}</span><span className="ingredient-copy"><strong>{item.name}{item.estimated ? ' ✦' : ''}</strong><small>{item.spoken}</small><small>Ratio: {item.ratio}</small></span><em>{item.measure}</em></button>)}</aside>
       <div className="method"><h2>The method</h2><p>Built from what was said—and what was shown.</p>{recipe.steps.map((s,i)=><article className="method-step" key={s.title}><div className="step-no">{i+1}</div><div><div className="step-top"><h3>{s.title}</h3><span><Clock3/> {s.time}</span></div><p>{s.text}</p><div className="visual-cue"><Camera size={17}/><span><strong>Watch for this</strong>{s.cue}</span></div></div></article>)}</div>
     </div><div className="bottom-cta"><div><strong>Ready to recreate the memory?</strong><span>Cook one step at a time with visual checkpoints.</span></div><button className="primary" onClick={onCook}>Enter cook-along mode <ArrowRight/></button></div>
   </section>;
 }
 
-function Cook({activeStep,setActiveStep,playing,setPlaying,onExit,onCompare}) {
+function Cook({recipe,activeStep,setActiveStep,playing,setPlaying,onExit,onCompare}) {
   const step=recipe.steps[activeStep];
   return <section className="cook"><div className="cook-top"><button className="back" onClick={onExit}><ArrowLeft/> Exit cook-along</button><span>Step {activeStep+1} of {recipe.steps.length}</span></div><div className="cook-progress">{recipe.steps.map((_,i)=><i key={i} className={i<=activeStep?'active':''}/>)}</div>
     <div className="cook-grid"><div className="cook-video"><div className="cook-art"><span className="pan">◡</span><span className="ingredients-art">✦ ✦</span></div><button className="video-control" onClick={()=>setPlaying(!playing)}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button><span className="timestamp">01:24 — 01:58</span></div>
@@ -232,7 +267,7 @@ function Cook({activeStep,setActiveStep,playing,setPlaying,onExit,onCompare}) {
   </section>;
 }
 
-function Compare({onAgain,onHome}) {
+function Compare({recipe,onAgain,onHome}) {
   const [dishPhoto, setDishPhoto] = useState(null);
   const choosePhoto = event => {
     const selected = event.target.files?.[0];
@@ -276,7 +311,8 @@ function Compare({onAgain,onHome}) {
     });
     ensureSpace(15); pdf.setTextColor(83, 105, 87);
     write('Measurements marked “estimated” were inferred from the cook’s gesture and visible ingredient quantity. Adjust to taste—the andaaz is part of the recipe.', 8);
-    pdf.save('Andaaz-Paneer-Butter-Masala.pdf');
+    const safeTitle = recipe.title.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+    pdf.save(`Andaaz-${safeTitle || 'Family-Recipe'}.pdf`);
   };
   return <section className="compare page"><span className="eyebrow"><Sparkles/> THE MEMORY LIVES ON</span><h1>You made it your own.</h1><p>Recipes aren’t about perfect copies—they’re about carrying the feeling forward.</p><div className="comparison"><div className="compare-card original"><span>FROM THE VIDEO</span><div className="dish">◉</div><strong>Maa’s andaaz</strong></div><div className="match"><Sparkles/><strong>Beautiful match</strong><span>Colour · texture · consistency</span></div><label className="compare-card yours"><input type="file" accept="image/*" onChange={choosePhoto}/><span>YOUR DISH</span>{dishPhoto ? <img className="dish-preview" src={dishPhoto} alt="Your finished dish"/> : <div className="camera-upload"><Camera/><small>Add your final photo</small></div>}<strong>Your andaaz</strong></label></div><div className="memory-download"><div><strong>Keep this recipe forever</strong><span>Download the photo, method, two measurement forms and ratios as a PDF.</span></div><button className="primary" onClick={downloadRecipe}><Download/> Download recipe PDF</button></div><div className="compare-actions"><button className="secondary" onClick={onAgain}><RotateCcw/> Cook again</button><button className="secondary" onClick={onHome}>Preserve another recipe <Plus/></button></div></section>;
 }
